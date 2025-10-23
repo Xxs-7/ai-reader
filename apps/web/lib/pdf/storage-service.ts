@@ -75,7 +75,14 @@ export class StorageService {
     if (!this.db) throw new Error('数据库未初始化')
 
     const pdfData = await this.db.get(STORE_PDF_FILES, id)
-    return pdfData || null
+    if (!pdfData) return null
+
+    // 克隆 ArrayBuffer 以避免 detached 问题
+    // IndexedDB 返回的 ArrayBuffer 可能在某些情况下被转移
+    return {
+      ...pdfData,
+      arrayBuffer: pdfData.arrayBuffer.slice(0)
+    }
   }
 
   /**

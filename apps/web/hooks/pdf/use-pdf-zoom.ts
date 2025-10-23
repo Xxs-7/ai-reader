@@ -1,24 +1,21 @@
 /**
  * PDF 缩放控制 Hook
+ * 使用 react-pdf，简化缩放逻辑
  */
 
 'use client'
 
 import { useState, useCallback, useEffect, type RefObject } from 'react'
-import type { PDFPageProxy } from 'pdfjs-dist'
-import { calculateFitWidthScale, calculateFitPageScale } from '@/lib/pdf/pdf-service'
 import { ZOOM_PRESETS, type ZoomMode } from '@/lib/pdf/types'
 
 interface UsePdfZoomOptions {
   containerRef: RefObject<HTMLElement>
-  currentPage: PDFPageProxy | null
   initialZoom?: number
   onZoomChange?: (zoom: number) => void
 }
 
 export function usePdfZoom({
   containerRef,
-  currentPage,
   initialZoom = ZOOM_PRESETS.DEFAULT,
   onZoomChange,
 }: UsePdfZoomOptions) {
@@ -45,25 +42,26 @@ export function usePdfZoom({
   }, [zoom, updateZoom])
 
   const fitWidth = useCallback(() => {
-    if (!containerRef.current || !currentPage) return
-
+    if (!containerRef.current) return
+    
+    // react-pdf 会自动处理适应宽度，我们设置一个合理的缩放值
+    // 基于容器宽度估算合适的缩放比例（假设标准 A4 页面宽度约 595pt）
     const containerWidth = containerRef.current.clientWidth
-    const scale = calculateFitWidthScale(currentPage, containerWidth - 32) // 减去 padding
-    updateZoom(scale, 'fit-width')
-  }, [containerRef, currentPage, updateZoom])
+    const estimatedScale = (containerWidth - 64) / 595 // 减去 padding
+    updateZoom(Math.min(estimatedScale, ZOOM_PRESETS.MAX), 'fit-width')
+  }, [containerRef, updateZoom])
 
   const fitPage = useCallback(() => {
-    if (!containerRef.current || !currentPage) return
-
+    if (!containerRef.current) return
+    
+    // 基于容器高度估算合适的缩放比例（假设标准 A4 页面高度约 842pt）
     const containerWidth = containerRef.current.clientWidth
     const containerHeight = containerRef.current.clientHeight
-    const scale = calculateFitPageScale(
-      currentPage,
-      containerWidth - 32,
-      containerHeight - 32
-    )
-    updateZoom(scale, 'fit-page')
-  }, [containerRef, currentPage, updateZoom])
+    const scaleX = (containerWidth - 64) / 595
+    const scaleY = (containerHeight - 64) / 842
+    const estimatedScale = Math.min(scaleX, scaleY)
+    updateZoom(Math.min(estimatedScale, ZOOM_PRESETS.MAX), 'fit-page')
+  }, [containerRef, updateZoom])
 
   const actualSize = useCallback(() => {
     updateZoom(ZOOM_PRESETS.DEFAULT, 'actual-size')

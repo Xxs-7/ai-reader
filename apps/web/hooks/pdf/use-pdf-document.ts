@@ -1,37 +1,35 @@
 /**
  * PDF 文档加载 Hook
+ * 使用 react-pdf 库，不再需要手动管理 PDFDocumentProxy
  */
 
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { storageService } from '@/lib/pdf/storage-service'
-import { PdfService } from '@/lib/pdf/pdf-service'
 import type { PdfDocument } from '@/lib/pdf/types'
 
 export function usePdfDocument(id?: string) {
-  const [document, setDocument] = useState<PDFDocumentProxy | null>(null)
+  const [fileData, setFileData] = useState<ArrayBuffer | null>(null)
   const [metadata, setMetadata] = useState<PdfDocument | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<Error | null>(null)
-  const [pdfService] = useState(() => new PdfService())
+
+  // 使用 useMemo 稳定 file 引用，避免不必要的重新渲染
+  const file = useMemo(() => fileData, [fileData])
 
   const loadDocument = useCallback(async (pdfId: string) => {
     setIsLoading(true)
     setError(null)
 
     try {
-      // 1. 从 IndexedDB 读取 PDF 数据
+      // 从 IndexedDB 读取 PDF 数据
       const pdfData = await storageService.getPdf(pdfId)
       if (!pdfData) {
         throw new Error('PDF 文件不存在')
       }
 
-      // 2. 加载 PDF 文档
-      const doc = await pdfService.loadDocument(pdfData.arrayBuffer)
-      
-      setDocument(doc)
+      setFileData(pdfData.arrayBuffer)
       setMetadata(pdfData.metadata)
     } catch (err) {
       console.error('加载 PDF 失败:', err)
@@ -39,7 +37,7 @@ export function usePdfDocument(id?: string) {
     } finally {
       setIsLoading(false)
     }
-  }, [pdfService])
+  }, [])
 
   // 自动加载
   useEffect(() => {
@@ -49,17 +47,17 @@ export function usePdfDocument(id?: string) {
 
     // 清理资源
     return () => {
-      pdfService.cleanup()
+      setFileData(null)
+      setMetadata(null)
     }
-  }, [id, loadDocument, pdfService])
+  }, [id, loadDocument])
 
   return {
-    document,
+    file,
     metadata,
     isLoading,
     error,
     loadDocument,
-    pdfService,
   }
 }
 

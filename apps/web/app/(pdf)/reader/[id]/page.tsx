@@ -1,10 +1,11 @@
 /**
  * PDF 阅读页面
+ * 使用 react-pdf 库
  */
 
 'use client'
 
-import { useRef, useState, useEffect, RefObject } from 'react'
+import { useRef, useEffect, RefObject, useCallback } from 'react'
 import { useParams } from 'next/navigation'
 import { Loader2, AlertCircle } from 'lucide-react'
 import { PdfToolbar } from '@/components/pdf/pdf-toolbar'
@@ -13,17 +14,15 @@ import { usePdfDocument } from '@/hooks/pdf/use-pdf-document'
 import { usePdfNavigation } from '@/hooks/pdf/use-pdf-navigation'
 import { usePdfZoom } from '@/hooks/pdf/use-pdf-zoom'
 import { storageService } from '@/lib/pdf/storage-service'
-import type { PDFPageProxy } from 'pdfjs-dist'
 
 export default function ReaderPage() {
   const params = useParams()
   const id = params.id as string
 
   const containerRef = useRef<HTMLDivElement>(null)
-  const [currentPageProxy, setCurrentPageProxy] = useState<PDFPageProxy | null>(null)
 
   // 加载 PDF 文档
-  const { document, metadata, isLoading, error, pdfService } = usePdfDocument(id)
+  const { file, metadata, isLoading, error } = usePdfDocument(id)
 
   // 页面导航
   const { currentPage, goToPage, nextPage, prevPage, canGoNext, canGoPrev } = usePdfNavigation({
@@ -43,28 +42,16 @@ export default function ReaderPage() {
     canZoomOut,
   } = usePdfZoom({
     containerRef: containerRef as RefObject<HTMLElement>,
-    currentPage: currentPageProxy,
   })
 
-  // 加载当前页面
-  useEffect(() => {
-    if (!document) return
-
-    const loadPage = async () => {
-      try {
-        const page = await pdfService.getPage(currentPage)
-        setCurrentPageProxy(page)
-      } catch (err) {
-        console.error('加载页面失败:', err)
-      }
-    }
-
-    loadPage()
-  }, [document, currentPage, pdfService])
+  // 处理文档加载成功
+  const handleDocumentLoadSuccess = useCallback((pageCount: number) => {
+    console.log(`PDF 加载成功，共 ${pageCount} 页`)
+  }, [])
 
   // 保存阅读进度
   useEffect(() => {
-    if (!id || !document) return
+    if (!id || !file) return
 
     const saveProgress = async () => {
       await storageService.saveProgress({
@@ -78,7 +65,7 @@ export default function ReaderPage() {
     // 延迟保存，避免频繁写入
     const timer = setTimeout(saveProgress, 1000)
     return () => clearTimeout(timer)
-  }, [id, document, currentPage, zoom])
+  }, [id, file, currentPage, zoom])
 
   // 加载中
   if (isLoading) {
@@ -93,7 +80,7 @@ export default function ReaderPage() {
   }
 
   // 错误状态
-  if (error || !document || !metadata) {
+  if (error || !file || !metadata) {
     return (
       <div className="h-screen flex items-center justify-center bg-gray-50 dark:bg-black">
         <div className="text-center max-w-md">
@@ -139,7 +126,12 @@ export default function ReaderPage() {
 
       {/* PDF 查看器 */}
       <div ref={containerRef} className="flex-1 overflow-auto">
-        <PdfViewer page={currentPageProxy} zoom={zoom} />
+        <PdfViewer 
+          file={file}
+          pageNumber={currentPage}
+          scale={zoom}
+          onLoadSuccess={handleDocumentLoadSuccess}
+        />
       </div>
     </div>
   )

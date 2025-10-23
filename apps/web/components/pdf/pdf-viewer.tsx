@@ -1,104 +1,124 @@
 /**
  * PDF 查看器核心组件
+ * 使用 react-pdf 库进行渲染
  */
 
 'use client'
 
-import { useRef, useEffect, useState } from 'react'
-import type { PDFPageProxy } from 'pdfjs-dist'
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
+import { Document, Page, pdfjs } from 'react-pdf'
 import { Loader2 } from 'lucide-react'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { WordHighlightLayer } from './word-highlight-layer'
+import { useWordHighlight } from '@/hooks/pdf/use-word-highlight'
+import 'react-pdf/dist/Page/AnnotationLayer.css'
+import 'react-pdf/dist/Page/TextLayer.css'
+
+// 配置 worker
+pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`
 
 interface PdfViewerProps {
-  page: PDFPageProxy | null
-  zoom: number
-  onRenderComplete?: () => void
+  file: ArrayBuffer | null
+  pageNumber: number
+  scale: number
+  onLoadSuccess?: (pageCount: number) => void
+  onPageLoadSuccess?: () => void
+  onError?: (error: Error) => void
 }
 
-export function PdfViewer({ page, zoom, onRenderComplete }: PdfViewerProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const renderTaskRef = useRef<any>(null)
-  const [isRendering, setIsRendering] = useState(false)
+export function PdfViewer({ 
+  file, 
+  pageNumber, 
+  scale, 
+  onLoadSuccess,
+  onPageLoadSuccess,
+  onError 
+}: PdfViewerProps) {
+  const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+ 
+  const pageContainerRef = useRef<HTMLDivElement>(null)
+  
+  // 单词高亮模式
+  const { isWordHighlightMode, toggleWordHighlightMode } = useWordHighlight()
+  
+  // 使用 useMemo 创建稳定的 file 对象引用，避免不必要的重新加载
+  // 参考：https://github.com/wojtekmaj/react-pdf/issues/308
+  const fileObject = useMemo(() => {
+    if (!file) return null
+    return { data: file }
+  }, [file])
 
-  useEffect(() => {
-    if (!page || !canvasRef.current) return
+  // 加载 PDF 文档（用于单词高亮）
+   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null)
 
-    const canvas = canvasRef.current
-    let isCancelled = false
 
-    const renderPage = async () => {
-      // 取消之前的渲染任务（如果存在）
-      if (renderTaskRef.current) {
-        renderTaskRef.current.cancel()
-        renderTaskRef.current = null
-      }
+  // useEffect(() => {
+  //   // 确保在客户端环境执行
+  //   if (typeof window === 'undefined') return
+    
+  //   if (!fileObject || !fileObject.data) {
+  //     setPdfDocument(null)
+  //     return
+  //   }
+    
+  //   const data = structuredClone(fileObject)
 
-      setIsRendering(true)
-      setError(null)
+  //   let isCancelled = false
 
-      try {
-        // 获取设备像素比，用于高 DPI 屏幕
-        const devicePixelRatio = window.devicePixelRatio || 1
-        const viewport = page.getViewport({ scale: zoom * devicePixelRatio })
-        const context = canvas.getContext('2d')
+  //   const loadDocument = async () => {
+  //     try {
+  //       const loadingTask = pdfjs.getDocument(data)
+  //       const doc = await loadingTask.promise
+        
+  //       if (!isCancelled) {
+  //         console.log('doc',doc)
+  //         setPdfDocument(doc)
+  //       }
+  //     } catch (err) {
+  //       console.error('加载 PDF 文档失败:', err)
+  //       if (!isCancelled) {
+  //         setPdfDocument(null)
+  //       }
+  //     }
+  //   }
 
-        if (!context) {
-          throw new Error('无法获取 Canvas 上下文')
-        }
+  //   loadDocument()
 
-        // 设置 Canvas 的实际像素尺寸（考虑设备像素比）
-        canvas.width = viewport.width
-        canvas.height = viewport.height
+  //   return () => {
+  //     isCancelled = true
+  //     setPdfDocument(null)
+  //   }
+  // }, [fileObject])
 
-        // 设置 Canvas 的 CSS 显示尺寸（逻辑像素）
-        canvas.style.width = `${viewport.width / devicePixelRatio}px`
-        canvas.style.height = `${viewport.height / devicePixelRatio}px`
+  // const pdfDocumentCached = useMemo(() => {
+  //   if (typeof window === 'undefined') return null
+  //   if (!pdfDocument) return null
+  //   return structuredClone(pdfDocument)
+  // }, [pdfDocument])
 
-        // 渲染页面
-        const renderContext = {
-          canvasContext: context,
-          viewport: viewport,
-          canvas: canvas,
-        }
+  const handleDocumentLoadSuccess = useCallback(({ numPages }: { numPages: number }) => {
+    setIsLoading(false)
+    onLoadSuccess?.(numPages)
+  }, [onLoadSuccess])
 
-        // 保存渲染任务引用
-        const renderTask = page.render(renderContext)
-        renderTaskRef.current = renderTask
+  const handleDocumentLoadError = useCallback((err: Error) => {
+    console.error('加载 PDF 失败:', err)
+    setError('PDF 文件已损坏或格式不正确')
+    setIsLoading(false)
+    onError?.(err)
+  }, [onError])
 
-        await renderTask.promise
+  const handlePageLoadSuccess = useCallback(() => {
+    onPageLoadSuccess?.()
+  }, [onPageLoadSuccess])
 
-        if (!isCancelled) {
-          renderTaskRef.current = null
-          onRenderComplete?.()
-        }
-      } catch (err: any) {
-        if (!isCancelled) {
-          // PDF.js 取消渲染时会抛出特定错误，不应该显示为错误
-          if (err?.name === 'RenderingCancelledException') {
-            console.log('渲染已取消（正常行为）')
-          } else {
-            console.error('渲染页面失败:', err)
-            setError('渲染页面失败')
-          }
-        }
-      } finally {
-        if (!isCancelled) {
-          setIsRendering(false)
-        }
-      }
-    }
+  const handlePageRenderError = useCallback((err: Error) => {
+    console.error('渲染页面失败:', err)
+    setError('渲染页面失败')
+  }, [])
 
-    renderPage()
-
-    return () => {
-      isCancelled = true
-      // 组件卸载或依赖变化时，取消正在进行的渲染任务
-      if (renderTaskRef.current) {
-        renderTaskRef.current.cancel()
-        renderTaskRef.current = null
-      }
-    }
-  }, [page, zoom, onRenderComplete])
+  console.log('fileObject',fileObject)
 
   if (error) {
     return (
@@ -113,21 +133,69 @@ export function PdfViewer({ page, zoom, onRenderComplete }: PdfViewerProps) {
     )
   }
 
+  if (!fileObject) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
   return (
     <div className="relative flex items-center justify-center min-h-full p-4">
-      {isRendering && (
+      {/* 加载中指示器 */}
+      {isLoading && (
         <div className="absolute inset-0 flex items-center justify-center bg-white/80 dark:bg-black/80 z-10">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />
         </div>
       )}
-      <canvas
-        ref={canvasRef}
-        className="shadow-lg max-w-full h-auto"
-        style={{
-          opacity: isRendering ? 0.5 : 1,
-          transition: 'opacity 0.2s',
-        }}
-      />
+
+      {/* 单词高亮模式指示器 */}
+      {isWordHighlightMode && (
+        <div className="absolute top-4 right-4 z-20 bg-yellow-400 text-black px-3 py-1.5 rounded-lg shadow-lg text-sm font-medium flex items-center gap-2">
+          <span className="w-2 h-2 bg-black rounded-full animate-pulse"></span>
+          单词选中模式 (按 'i' 退出)
+        </div>
+      )}
+
+      {/* PDF 文档 */}
+      <div ref={pageContainerRef} className="relative">
+        <Document
+          file={fileObject}
+          onLoadSuccess={handleDocumentLoadSuccess}
+          // onLoadError={handleDocumentLoadError}
+          // loading={
+          //   <div className="flex items-center justify-center p-8">
+          //     <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          //   </div>
+          // }
+        >
+          <Page
+            pageNumber={pageNumber}
+            scale={scale}
+            onLoadSuccess={handlePageLoadSuccess}
+            onRenderError={handlePageRenderError}
+            renderTextLayer={!isWordHighlightMode}
+            renderAnnotationLayer={true}
+            loading={
+              <div className="flex items-center justify-center p-8">
+                <Loader2 className="w-8 h-8 animate-spin text-primary" />
+              </div>
+            }
+            className="shadow-lg"
+          />
+        </Document>
+
+        {/* 单词高亮层 */}
+        {/* {pdfDocumentCached &&
+        <WordHighlightLayer
+          pdfDocument={pdfDocumentCached}
+          pageNumber={pageNumber}
+          scale={scale}
+          isActive={isWordHighlightMode}
+        />
+} */}
+      </div>
     </div>
   )
 }
