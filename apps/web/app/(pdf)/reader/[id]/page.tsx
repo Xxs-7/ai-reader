@@ -5,21 +5,32 @@
 
 'use client'
 
-import { useRef, useEffect, RefObject, useCallback } from 'react'
+import { useRef, useEffect, RefObject, useCallback, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { Loader2, AlertCircle } from 'lucide-react'
 import { PdfToolbar } from '@/components/pdf/pdf-toolbar'
-import { PdfViewer } from '@/components/pdf/pdf-viewer'
+import { CardPanel } from '@/components/pdf/card-panel'
+// import { PdfViewer } from '@/components/pdf/pdf-viewer'
 import { usePdfDocument } from '@/hooks/pdf/use-pdf-document'
 import { usePdfNavigation } from '@/hooks/pdf/use-pdf-navigation'
 import { usePdfZoom } from '@/hooks/pdf/use-pdf-zoom'
+import { useTextSelection } from '@/hooks/pdf/use-text-selection'
 import { storageService } from '@/lib/pdf/storage-service'
+import { CardInfo } from '@/lib/pdf/card-types'
+import dynamic from 'next/dynamic';
+
+const PdfViewer = dynamic(() => import('../../../../components/pdf/pdf-viewer').then(mod => ({ default: mod.PdfViewer })), {
+  ssr: false,
+});
 
 export default function ReaderPage() {
   const params = useParams()
   const id = params.id as string
 
   const containerRef = useRef<HTMLDivElement>(null)
+  
+  // 卡片管理状态
+  const [cards, setCards] = useState<CardInfo[]>([])
 
   // 加载 PDF 文档
   const { file, metadata, isLoading, error } = usePdfDocument(id)
@@ -44,9 +55,26 @@ export default function ReaderPage() {
     containerRef: containerRef as RefObject<HTMLElement>,
   })
 
+  // 文本选择和卡片创建
+  const { selectedText, isCreatingCard, error: selectionError } = useTextSelection({
+    containerRef: containerRef as RefObject<HTMLElement>,
+    onCardCreated: (card) => {
+      setCards(prev => [card, ...prev])
+    }
+  })
+
   // 处理文档加载成功
   const handleDocumentLoadSuccess = useCallback((pageCount: number) => {
     console.log(`PDF 加载成功，共 ${pageCount} 页`)
+  }, [])
+
+  // 卡片管理回调
+  const handleRemoveCard = useCallback((cardId: string) => {
+    setCards(prev => prev.filter(card => card.id !== cardId))
+  }, [])
+
+  const handleClearAllCards = useCallback(() => {
+    setCards([])
   }, [])
 
   // 保存阅读进度
@@ -124,15 +152,55 @@ export default function ReaderPage() {
         onActualSize={actualSize}
       />
 
-      {/* PDF 查看器 */}
-      <div ref={containerRef} className="flex-1 overflow-auto">
-        <PdfViewer 
-          file={file}
-          pageNumber={currentPage}
-          scale={zoom}
-          onLoadSuccess={handleDocumentLoadSuccess}
+      {/* 主要内容区域 */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* PDF 查看器 */}
+        <div ref={containerRef} className="flex-1 overflow-auto">
+          <PdfViewer 
+            file={file}
+            pageNumber={currentPage}
+            scale={zoom}
+            onLoadSuccess={handleDocumentLoadSuccess}
+          />
+        </div>
+
+        {/* 右侧卡片面板 */}
+        <CardPanel
+          cards={cards}
+          onRemoveCard={handleRemoveCard}
+          onClearAll={handleClearAllCards}
         />
       </div>
+
+      {/* 选中文本提示 */}
+      {selectedText && (
+        <div className="absolute bottom-4 right-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3 max-w-sm">
+          <div className="text-sm text-gray-600 dark:text-gray-400 mb-1">
+            已选中文本：
+          </div>
+          <div className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">
+            "{selectedText}"
+          </div>
+          <div className="text-xs text-gray-500 dark:text-gray-400">
+            按 'i' 键创建卡片
+          </div>
+        </div>
+      )}
+
+      {/* 创建卡片状态提示 */}
+      {isCreatingCard && (
+        <div className="absolute bottom-4 right-4 bg-blue-500 text-white rounded-lg shadow-lg p-3 flex items-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span className="text-sm">正在创建卡片...</span>
+        </div>
+      )}
+
+      {/* 错误提示 */}
+      {selectionError && (
+        <div className="absolute bottom-4 right-4 bg-red-500 text-white rounded-lg shadow-lg p-3">
+          <div className="text-sm">{selectionError}</div>
+        </div>
+      )}
     </div>
   )
 }

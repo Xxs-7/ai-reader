@@ -4,7 +4,7 @@
 
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Upload, Search, Loader2, BookOpen } from 'lucide-react'
 import { Button } from '@workspace/ui/components/button'
